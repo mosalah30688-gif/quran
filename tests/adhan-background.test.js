@@ -328,7 +328,7 @@ test('شاشة الأذان: فيديو مسجد + مشغل عادي (إيقاف
   assert.match(ui, /setAdhanVolume\(adhanVolumeValue\(\) \+ 0\.1\)/);
   // الربط الفعلي
   assert.match(ui, /openAdhanScreen\(\{/);
-  assert.match(ui, /audio\.ontimeupdate = renderAdhanScreenProgress/);
+  assert.match(ui, /audio\.ontimeupdate = \(\) => \{\s*state\.lastProgressAt = Date\.now\(\);\s*renderAdhanScreenProgress\(\);/);
   // الملفات مبنية داخل الحزمة وتعمل دون إنترنت
   // www مجلد مبني بـ scripts/build-www.sh ولا يُحفظ في المستودع،
   // فالمصدر المعتمد هو media/adhan، ونتحقق من www فقط إن كان مبنيًا.

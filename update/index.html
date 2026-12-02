@@ -1445,7 +1445,8 @@
             <div style="margin-top:10px">
               <button class="btn small ghost" id="ptSleepAdmin" type="button">تفعيل إذن القفل</button>
             </div>
-            <label class="pt-inline" style="margin-top:16px"><input type="checkbox" id="ptCloseEnabled" checked /> إغلاق التطبيق بعد الأذان (لا يبقى يعمل والشاشة مطفية)</label>
+            <label class="pt-inline" style="margin-top:16px"><input type="checkbox" id="ptCloseEnabled" checked /> إغلاق التطبيق بعد انتهاء الأذان</label>
+            <p class="muted" style="margin:4px 2px 0;font-size:13px">يُغلق بعد انتهاء أذان الصلاة بمهلة التأخير أدناه، وأي لمسة للشاشة تلغي الإغلاق. لا إغلاق أثناء تلاوة أو أذان يعمل، ولا بعد إيقافك للأذان يدويًا.</p>
             <div class="pt-grid">
               <label><span class="lbl">تأخير الإغلاق (ثانية)</span><input id="ptCloseDelay" type="number" min="0" max="600" step="5" inputmode="numeric" dir="ltr" /></label>
             </div>
@@ -2046,7 +2047,7 @@
             <div>
               <h2 class="about-title">سراج</h2>
               <div>مصحف قرآن كريم</div>
-              <div class="muted">الإصدار 1.12.12</div>
+              <div class="muted">الإصدار 1.12.13</div>
             </div>
           </div>
 
@@ -2173,10 +2174,10 @@
 
   <script id="boot-loader">
   (function () {
-    window.APP_BUNDLE_VERSION = '1.12.12';
+    window.APP_BUNDLE_VERSION = '1.12.13';
     // رقم البناء يزيد مع كل إصدار (حتى لو بقي رقم الإصدار الظاهر كما هو)،
     // وهو ما تعتمد عليه قناة التحديث الداخلي في معرفة وجود تحديث جديد.
-    window.APP_BUILD_NUMBER = 197;
+    window.APP_BUILD_NUMBER = 198;
     var KEY = 'quran-update', PEND = 'quran-update-pending';
 
     function run(code, src) {

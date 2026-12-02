@@ -96,10 +96,12 @@ test('إطفاء الشاشة: يُربط ببدء الأذان وانتهائه
   const ui = read('prayer-ui.js');
   // البداية عند تشغيل الأذان، والعدّ يبدأ من حدث الانتهاء أو الإيقاف أو الخطأ
   assert.match(ui, /state\.playingId = item\.id;[\s\S]{0,120}noteAdhanStarted\(\);/);
-  assert.match(ui, /audio\.onended = \(\) => \{[\s\S]{0,240}noteAdhanEnded\('ended'\);/);
+  assert.match(ui, /audio\.onended = \(\) => \{[\s\S]{0,240}endAdhanPlayback\('ended'\);/);
   assert.match(ui, /noteAdhanEnded\('error'\)/);
   assert.doesNotMatch(ui, /onerror = \(\) => noteAdhanEnded/);
-  assert.match(ui, /function stopAdhan\(\)[\s\S]{0,320}noteAdhanEnded\('stopped'\);/);
+  assert.match(ui, /function stopAdhan\(\)[\s\S]{0,700}noteAdhanEnded\('stopped'\);/);
+  // إيقاف المستخدم يلغي أهلية الإغلاق
+  assert.match(ui, /sleepState\.closeEligible = false;/);
   // إشارات الاستخدام: لمس وتمرير وحركة وحالة الشاشة
   ['pointerdown', 'touchstart', 'keydown', 'wheel'].forEach((name) => {
     assert.ok(ui.includes(`'${name}'`), `مستمع ${name}`);
@@ -161,41 +163,53 @@ test('إطفاء الشاشة: جسر أندرويد ومدير الجهاز م�
 // ---------------------------------------------------------------------------
 
 const CLOSE_CFG = { enabled: true, delayMs: 20000 };
+const LIVE = { closeEligible: true };
 
-test('إغلاق التطبيق: لا إغلاق قبل إطفاء الشاشة', () => {
-  const verdict = Sleep.decideClose({ adhanEndedAt: NOW - 90000, lastInteraction: NOW - 90000 }, NOW, CLOSE_CFG);
+test('إغلاق التطبيق: لا إغلاق قبل انتهاء أذان صلاة حقيقي', () => {
+  const verdict = Sleep.decideClose({ ...LIVE, lastInteraction: NOW - 90000 }, NOW, CLOSE_CFG);
   assert.equal(verdict.action, 'cancel');
-  assert.equal(verdict.reason, 'not-slept');
+  assert.equal(verdict.reason, 'no-adhan-yet');
 });
 
-test('إغلاق التطبيق: لا إغلاق والشاشة مضاءة أو التلاوة تعمل', () => {
-  const on = Sleep.decideClose({ sleptAt: NOW - 60000, lastInteraction: NOW - 60000, screenOn: true }, NOW, CLOSE_CFG);
-  assert.equal(on.reason, 'screen-on');
+test('إغلاق التطبيق: أذان المعاينة (▶) لا يُغلق التطبيق', () => {
+  const verdict = Sleep.decideClose(
+    { adhanEndedAt: NOW - 600000, lastInteraction: NOW - 600000, closeEligible: false }, NOW, CLOSE_CFG);
+  assert.equal(verdict.action, 'cancel');
+  assert.equal(verdict.reason, 'not-live-adhan');
+});
+
+test('إغلاق التطبيق: الشاشة المضاءة لا تمنع الإغلاق، والصوت يعمل يؤجّله', () => {
+  // بعد انتهاء الأذان بمهلة كاملة والإغلاق مؤهل: يُغلق ولو كانت الشاشة مضاءة
+  const closed = Sleep.decideClose({
+    ...LIVE, adhanEndedAt: NOW - 25000, lastInteraction: NOW - 25000, screenOn: true,
+  }, NOW, CLOSE_CFG);
+  assert.equal(closed.action, 'close');
+  assert.equal(closed.reason, 'after-adhan');
+
   const audio = Sleep.decideClose({
-    sleptAt: NOW - 60000, lastInteraction: NOW - 60000, screenOn: false, audioPlaying: true,
+    ...LIVE, adhanEndedAt: NOW - 60000, lastInteraction: NOW - 60000, audioPlaying: true,
   }, NOW, CLOSE_CFG);
   assert.equal(audio.action, 'wait');
   assert.equal(audio.reason, 'audio-playing');
 });
 
-test('إغلاق التطبيق: التأخير يُحسب من آخر استخدام بعد إطفاء الشاشة', () => {
-  const early = Sleep.decideClose({ sleptAt: NOW - 5000, lastInteraction: NOW - 60000, screenOn: false }, NOW, CLOSE_CFG);
+test('إغلاق التطبيق: المهلة تُحسب من انتهاء الأذان أو آخر لمسة', () => {
+  const early = Sleep.decideClose({ ...LIVE, adhanEndedAt: NOW - 5000, lastInteraction: NOW - 60000 }, NOW, CLOSE_CFG);
   assert.equal(early.action, 'wait');
   assert.equal(early.reason, 'close-delay');
   assert.equal(early.waitMs, 15000);
 
-  const touched = Sleep.decideClose({ sleptAt: NOW - 60000, lastInteraction: NOW - 1000, screenOn: false }, NOW, CLOSE_CFG);
+  const touched = Sleep.decideClose({ ...LIVE, adhanEndedAt: NOW - 60000, lastInteraction: NOW - 1000 }, NOW, CLOSE_CFG);
   assert.equal(touched.action, 'wait');
   assert.equal(touched.waitMs, 19000);
 
-  const ready = Sleep.decideClose({ sleptAt: NOW - 60000, lastInteraction: NOW - 25000, screenOn: false }, NOW, CLOSE_CFG);
+  const ready = Sleep.decideClose({ ...LIVE, adhanEndedAt: NOW - 60000, lastInteraction: NOW - 25000 }, NOW, CLOSE_CFG);
   assert.equal(ready.action, 'close');
-  assert.equal(ready.reason, 'app-idle');
 });
 
 test('إغلاق التطبيق: متوقف بالإعداد ⇒ لا إغلاق أبدًا', () => {
   const verdict = Sleep.decideClose(
-    { sleptAt: NOW - 600000, lastInteraction: NOW - 600000, screenOn: false }, NOW,
+    { adhanEndedAt: NOW - 600000, lastInteraction: NOW - 600000, closeEligible: true }, NOW,
     { ...CLOSE_CFG, enabled: false });
   assert.equal(verdict.action, 'cancel');
   assert.equal(verdict.reason, 'close-disabled');

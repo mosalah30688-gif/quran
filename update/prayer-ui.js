@@ -99,15 +99,21 @@
     };
   }
 
-  /** @returns {{action:'cancel'|'wait'|'close', reason:string, waitMs:number, idleMs:number}} */
+  /**
+   * قرار إغلاق التطبيق. المرجع صار انتهاء أذان الصلاة نفسه لا إطفاء الشاشة:
+   * بعد انتهاء الأذان تبدأ المهلة، وأي لمسة أو صوت يعمل يؤجّل الإغلاق.
+   * لا إغلاق إطلاقًا في أذان المعاينة (ضغط ▶) ولا قبل انتهاء أذان حقيقي.
+   */
   function closeDecision(input, now, config) {
     const cfg = closeConfig(config);
     const at = sleepNumber(now, Date.now());
     const signal = input && typeof input === 'object' ? input : {};
+    const endedAt = sleepTime(signal.adhanEndedAt);
     const sleptAt = sleepTime(signal.sleptAt);
     const lastUse = sleepTime(signal.lastInteraction);
-    const leftAt = Math.max(sleptAt, lastUse);
-    const idleMs = sleptAt ? Math.max(0, at - leftAt) : 0;
+    const base = Math.max(endedAt, sleptAt);
+    const leftAt = Math.max(base, lastUse);
+    const idleMs = base ? Math.max(0, at - leftAt) : 0;
     const verdict = (action, reason, waitMs) => ({
       action,
       reason,
@@ -116,11 +122,11 @@
     });
 
     if (!cfg.enabled) return verdict('cancel', 'close-disabled');
-    if (!sleptAt) return verdict('cancel', 'not-slept');
-    if (signal.screenOn !== false) return verdict('cancel', 'screen-on');
+    if (signal.closeEligible === false) return verdict('cancel', 'not-live-adhan');
+    if (!base) return verdict('cancel', 'no-adhan-yet');
     if (signal.audioPlaying) return verdict('wait', 'audio-playing');
     if (idleMs < cfg.delayMs) return verdict('wait', 'close-delay', cfg.delayMs - idleMs);
-    return verdict('close', 'app-idle');
+    return verdict('close', 'after-adhan');
   }
 
   const SleepCore = {
@@ -180,6 +186,12 @@
     ticking: null,
     audio: null,
     playingId: null,
+    playingSeconds: 0,
+    adhanStartedAt: 0,
+    adhanWatchdog: null,
+    stallTimer: null,
+    stallMark: 0,
+    lastProgressAt: 0,
     adhanCache: new Map(),
     adhanFilter: '',
     adhanScreenOpen: false,
@@ -388,6 +400,17 @@
     return blob.size;
   }
 
+  // عند اختيار مؤذن نجهّز ملفه في الخلفية، فيعمل وقت الصلاة من الجهاز
+  // (بلا بثّ شبكي قد يعلّق الشاشة أو يفقد مدته).
+  const warmInFlight = new Set();
+  async function warmAdhanCache(item) {
+    if (!item || !item.id || warmInFlight.has(item.id)) return;
+    if (await isAdhanDownloaded(item)) return;
+    warmInFlight.add(item.id);
+    try { await downloadAdhan(item); } catch { /* يُعاد وقت الأذان */ }
+    warmInFlight.delete(item.id);
+  }
+
   async function removeAdhan(item) {
     try {
       const cache = await caches.open(ADHAN_CACHE);
@@ -421,7 +444,12 @@
     state.adhanLive = Boolean(options.prayerName);
     noteAdhanStarted();
     renderAdhanState();
-    audio.ontimeupdate = renderAdhanScreenProgress;
+    state.playingSeconds = Math.max(30, num(item.seconds, 180));
+    if (state.adhanWatchdog) clearTimeout(state.adhanWatchdog);
+    audio.ontimeupdate = () => {
+      state.lastProgressAt = Date.now();
+      renderAdhanScreenProgress();
+    };
     audio.onloadedmetadata = renderAdhanScreenProgress;
     openAdhanScreen({
       muezzinId: item.id,
@@ -458,12 +486,29 @@
     };
     await playSource();
     renderAdhanScreenProgress();
+    // ساعة إنقاذ: بثّ MP3 من الشبكة قد يبلّغ مدة لا نهائية فلا يصل حدث «انتهى»،
+    // فتبقى شاشة الأذان معلّقة ولا يُغلق التطبيق. ننهي الأذان بالمدة المعروفة.
+    state.adhanStartedAt = Date.now();
+    state.lastProgressAt = Date.now();
+    const limitMs = (state.playingSeconds + 20) * 1000;
+    state.adhanWatchdog = setTimeout(() => {
+      if (state.playingId !== item.id) return;
+      endAdhanPlayback('watchdog');
+    }, limitMs);
+    // كشف التعليق: لا تقدّم للصوت لدقيقة كاملة ⇒ نجرّب المصدر التالي ثم ننهي.
+    state.stallTimer = setInterval(() => {
+      if (state.playingId !== item.id) return;
+      if (audio.paused) return;
+      const t = Number.isFinite(audio.currentTime) ? audio.currentTime : 0;
+      if (t > (state.stallMark || 0) + 0.5) { state.stallMark = t; return; }
+      if (Date.now() - (state.lastProgressAt || Date.now()) < 45000) return;
+      state.lastProgressAt = Date.now();
+      if (sourceIndex < candidates.length) playSource();
+      else endAdhanPlayback('stalled');
+    }, 5000);
     audio.onended = () => {
-      state.playingId = null;
-      renderAdhanState();
-      closeAdhanScreen();
-      // خوارزمية الإطفاء تبدأ عدّها من هنا: انتهاء الأذان ثم سكون ثم إطفاء.
-      noteAdhanEnded('ended');
+      // خوارزمية الإغلاق تبدأ عدّها من هنا: انتهاء الأذان ثم مهلة ثم إغلاق.
+      endAdhanPlayback('ended');
     };
     audio.onerror = () => {
       // المصدر الحالي سقط (ملف ناقص أو مضيف محجوب) ⇒ التالي في القائمة
@@ -473,6 +518,20 @@
   }
 
 
+
+  /** إنهاء موحّد للأذان: يوقف الصوت ويغلق الشاشة ويبدأ عدّ الإغلاق. */
+  function endAdhanPlayback(reason) {
+    const audio = state.audio;
+    if (state.adhanWatchdog) { clearTimeout(state.adhanWatchdog); state.adhanWatchdog = null; }
+    if (state.stallTimer) { clearInterval(state.stallTimer); state.stallTimer = null; }
+    state.stallMark = 0;
+    try { if (audio) audio.pause(); } catch { /* لم يُشغّل */ }
+    const wasPlaying = Boolean(state.playingId);
+    state.playingId = null;
+    renderAdhanState();
+    closeAdhanScreen();
+    if (wasPlaying || sleepState.adhanActive) noteAdhanEnded(reason || 'ended');
+  }
 
   // ---------- فتح شاشة الأذان إجباريًا من منبّه النظام ----------
   // أندرويد يفتح النشاط من intent ملء الشاشة، ثم نسحب الطلب هنا ونشغّل الأذان ونفتح الشاشة.
@@ -544,7 +603,10 @@
     const refs = adhanScreenRefs();
     const audio = state.audio;
     if (!refs.progress || !audio) return;
-    const total = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 0;
+    // البثّ الشبكي قد يعطي مدة لا نهائية، فنستخدم مدة الأذان المسجَّلة حتى لا تبدو الشاشة معلّقة.
+    const total = Number.isFinite(audio.duration) && audio.duration > 0
+      ? audio.duration
+      : Math.max(0, num(state.playingSeconds, 0));
     const done = Number.isFinite(audio.currentTime) ? audio.currentTime : 0;
     refs.progress.style.width = total ? `${Math.min(100, (done / total) * 100).toFixed(1)}%` : '0%';
     if (refs.elapsed) refs.elapsed.textContent = clockText(done);
@@ -643,7 +705,11 @@
   function stopAdhan() {
     const audio = getAudio();
     try { audio.pause(); audio.currentTime = 0; } catch { /* لا شيء يعمل */ }
+    if (state.adhanWatchdog) { clearTimeout(state.adhanWatchdog); state.adhanWatchdog = null; }
+    if (state.stallTimer) { clearInterval(state.stallTimer); state.stallTimer = null; }
     state.playingId = null;
+    // إيقاف المستخدم إرادي: لا نغلق التطبيق بعده.
+    sleepState.closeEligible = false;
     renderAdhanState();
     closeAdhanScreen();
     noteAdhanEnded('stopped');
@@ -678,6 +744,8 @@
     closeWatchdog: null,
     closeReason: '',
     lastClose: { action: 'cancel', reason: 'not-slept', waitMs: 0, idleMs: 0 },
+    closeTicker: null,
+    closeEligible: false,
     wired: false,
   };
 
@@ -715,10 +783,12 @@
 
   function closeSnapshot() {
     return {
+      adhanEndedAt: sleepState.endedAt,
       sleptAt: sleepState.sleptAt,
       lastInteraction: sleepState.lastInteraction,
       screenOn: sleepState.screenOn,
       audioPlaying: playbackActive(),
+      closeEligible: sleepState.closeEligible,
     };
   }
 
@@ -754,7 +824,25 @@
     return decision;
   }
 
+  /** مؤقّت ثانٍ مستقل عن مؤقّت الإطفاء: يفحص قرار الإغلاق كل ثانية. */
+  function startCloseTicker() {
+    if (sleepState.closeTicker) return;
+    if (!hasScreenGuard()) return;
+    sleepState.closeTicker = setInterval(() => {
+      const decision = syncCloseSchedule();
+      if (!decision || decision.action !== 'wait') stopCloseTicker();
+    }, 1000);
+    syncCloseSchedule();
+  }
+
+  function stopCloseTicker() {
+    if (!sleepState.closeTicker) return;
+    clearInterval(sleepState.closeTicker);
+    sleepState.closeTicker = null;
+  }
+
   function cancelScheduledClose() {
+    stopCloseTicker();
     sleepState.closeAt = 0;
     if (sleepState.closeWatchdog) {
       clearTimeout(sleepState.closeWatchdog);
@@ -902,6 +990,7 @@
   function noteAdhanStarted() {
     sleepState.adhanActive = true;
     sleepState.endedAt = 0;
+    sleepState.closeEligible = Boolean(state.adhanLive);
     sleepState.sleptAt = 0;
     cancelScheduledClose();
     sleepState.lastInteraction = Date.now();
@@ -921,6 +1010,8 @@
     root.SirajIdleSleepLastEnd = { reason: String(reason || 'ended'), at: sleepState.endedAt };
     renderSleepLine();
     startSleepTicker();
+    // الإغلاق بعد الأذان لا ينتظر إطفاء الشاشة: يبدأ عدّه من هنا.
+    startCloseTicker();
   }
 
   function refreshCapabilities() {
@@ -1541,8 +1632,8 @@
         const act = btn.dataset.act;
         if (act === 'fav') { toggleFavAdhan(item.id); renderAdhanList(); return; }
         if (act === 'preview') { playAdhan(item.id); return; }
-        if (act === 'use') { state.config.adhanId = item.id; saveConfig(); renderAdhanList(); toast(`أذان الصلوات: ${item.name}`); return; }
-        if (act === 'use-fajr') { state.config.fajrAdhanId = item.id; saveConfig(); renderAdhanList(); toast(`أذان الفجر: ${item.name}`); return; }
+        if (act === 'use') { state.config.adhanId = item.id; saveConfig(); renderAdhanList(); warmAdhanCache(item); toast(`أذان الصلوات: ${item.name}`); return; }
+        if (act === 'use-fajr') { state.config.fajrAdhanId = item.id; saveConfig(); renderAdhanList(); warmAdhanCache(item); toast(`أذان الفجر: ${item.name}`); return; }
         if (act === 'download') {
           toast(`جاري تنزيل أذان ${item.name}…`);
           try {
