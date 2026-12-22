@@ -57,8 +57,8 @@ test('الإغلاق الأصلي: انتهاء الأذان يجدول الإغ
   assert.match(completion, /scheduleCloseAfterAdhan\(\);/);
   const timeoutBlock = service.slice(service.indexOf('private final Runnable timeout'), service.indexOf('public void onCreate'));
   assert.match(timeoutBlock, /scheduleCloseAfterAdhan\(\)/);
-  assert.match(service, /if \(ACTION_STOP\.equals\(action\)\) \{\s*\n\s*\/\/[^\n]*\n\s*AdhanCloser\.cancel\(this\);/);
-  assert.match(service, /AdhanCloser\.cancel\(this\);\s*\n\s*startForegroundSafely\(buildNotification\(title, "الأذان يعمل الآن"\)\);/);
+  assert.match(service, /if \(ACTION_STOP\.equals\(action\)\) \{\s*\n\s*\/\/[^\n]*\n\s*AdhanCloser\.cancel\(\);/);
+  assert.match(service, /AdhanCloser\.cancel\(\);\s*\n\s*startForegroundSafely\(buildNotification\(title, "الأذان يعمل الآن"\)\);/);
 });
 
 test('الواجهة: جدولة إغلاق أصلية عند بدء أذان الصلاة + سياسة الإغلاق في إعدادات الخلفية', () => {

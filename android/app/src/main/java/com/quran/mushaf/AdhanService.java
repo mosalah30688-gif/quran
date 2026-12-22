@@ -70,7 +70,7 @@ public class AdhanService extends Service implements MediaPlayer.OnCompletionLis
         String action = intent == null ? null : intent.getAction();
         if (ACTION_STOP.equals(action)) {
             // إيقاف إرادي من المستخدم: لا نُغلق التطبيق بعده.
-            AdhanCloser.cancel(this);
+            AdhanCloser.cancel();
             stopEverything();
             return START_NOT_STICKY;
         }
@@ -88,7 +88,7 @@ public class AdhanService extends Service implements MediaPlayer.OnCompletionLis
             return START_NOT_STICKY;
         }
         // أذان جديد يلغي أي إغلاق كان مجدولًا من أذان سابق.
-        AdhanCloser.cancel(this);
+        AdhanCloser.cancel();
         startForegroundSafely(buildNotification(title, "الأذان يعمل الآن"));
         play(label, adhanId, url, altUrls);
         return START_NOT_STICKY;
