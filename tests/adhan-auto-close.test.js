@@ -15,13 +15,15 @@ const path = require('node:path');
 const ROOT = path.join(__dirname, '..');
 const read = (file) => fs.readFileSync(path.join(ROOT, file), 'utf8');
 const JAVA = 'android/app/src/main/java/com/quran/mushaf';
+const Sleep = require('../prayer-ui.js');
 
 test('الإغلاق الأصلي: منبّه مجدول بمهلة الإعداد', () => {
   const closer = read(`${JAVA}/AdhanCloser.java`);
   assert.match(closer, /static void schedule\(Context context, int delayMs\)/);
   assert.match(closer, /AlarmManager\.RTC_WAKEUP/);
   assert.match(closer, /settings\.optBoolean\("closeAfterAdhan", true\)/);
-  assert.match(closer, /settings\.optInt\("closeDelaySeconds", 20\)/);
+  // الافتراضي صفر: إغلاق فور انتهاء الأذان
+  assert.match(closer, /settings\.optInt\("closeDelaySeconds", 0\)/);
   assert.match(closer, /static void cancel\(Context context\)/);
 });
 
@@ -59,9 +61,10 @@ test('الإغلاق الأصلي: انتهاء الأذان يجدول الإغ
 test('الواجهة: جدولة إغلاق أصلية عند بدء أذان الصلاة + سياسة الإغلاق في إعدادات الخلفية', () => {
   const ui = read('prayer-ui.js');
   assert.match(ui, /closeAfterAdhan: config\.closeAfterAdhan !== false,/);
-  assert.match(ui, /closeDelaySeconds: Math\.max\(0, Math\.min\(600, num\(config\.closeDelaySeconds, 20\)\)\),/);
+  assert.match(ui, /closeDelaySeconds: Math\.max\(0, Math\.min\(600, num\(config\.closeDelaySeconds, 0\)\)\),/);
   assert.match(ui, /if \(state\.adhanLive && hasScreenGuard\(\) && state\.config\.closeAfterAdhan !== false\) \{/);
-  assert.match(ui, /const totalMs = Math\.round\(\(state\.playingSeconds \+ Math\.max\(0, num\(state\.config\.closeDelaySeconds, 20\)\)\) \* 1000\);/);
+  // انتهاء الأذان + (المهلة = صفر افتراضيًا) + هامش أمان ثانيتين
+  assert.match(ui, /const totalMs = Math\.round\(\(state\.playingSeconds \+ Math\.max\(0, num\(state\.config\.closeDelaySeconds, 0\)\) \+ 2\) \* 1000\);/);
   assert.match(ui, /screenCall\('scheduleClose', \{ delayMs: totalMs, kill: true \}\);/);
   // الإيقاف اليدوي يلغي الموعد الأصلي
   assert.match(ui, /if \(hasScreenGuard\(\)\) screenCall\('cancelClose', \{\}\);/);
@@ -73,4 +76,19 @@ test('الواجهة: لا جدولة إغلاق لأذان المعاينة و�
   assert.match(block, /state\.adhanLive/);
   assert.match(block, /closeAfterAdhan !== false/);
   assert.doesNotMatch(block, /adhanLive \|\|/);
+});
+
+test('الإغلاق الافتراضي: فور انتهاء الأذان بلا مهلة، مع ترقية إعدادات المستخدمين القدامى', () => {
+  const ui = read('prayer-ui.js');
+  // الافتراضي في العقدة والقرار
+  assert.match(ui, /closeDelaySeconds: 0,/);
+  assert.match(ui, /delayMs: Math\.max\(0, num\(config\.closeDelaySeconds, 0\)\) \* 1000,/);
+  // ترقية لمرة واحدة: المهلة المحفوظة من إصدارات سابقة تصبح صفرًا
+  assert.match(ui, /if \(num\(config\.closeDelayVersion, 0\) < 2\) \{\s*\n\s*config\.closeDelaySeconds = 0;\s*\n\s*config\.closeDelayVersion = 2;/);
+  // صفر مهلة يعني إغلاقًا فور تسجيل انتهاء الأذان
+  const immediate = Sleep.decideClose(
+    { closeEligible: true, adhanEndedAt: 1000, lastInteraction: 1000 }, 1000,
+    Sleep.closeConfig({ enabled: true, delayMs: 0 }));
+  assert.equal(immediate.action, 'close');
+  assert.equal(immediate.reason, 'after-adhan');
 });

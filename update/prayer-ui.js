@@ -170,9 +170,10 @@
     sleepAfterAdhan: true,
     sleepGraceSeconds: 30,
     sleepStill: true,
-    // إغلاق التطبيق بعد أن تُطفأ الشاشة ويبقى الهاتف مهجورًا
+    // إغلاق التطبيق فور انتهاء الأذان (بلا مهلة) — لكل المؤذنين ولكل صلاة
     closeAfterAdhan: true,
-    closeDelaySeconds: 20,
+    closeDelaySeconds: 0,
+    closeDelayVersion: 2,
   };
 
   const els = {};
@@ -221,6 +222,12 @@
     const config = Object.assign({}, DEFAULTS, saved && typeof saved === 'object' ? saved : {});
     config.adjustments = Object.assign({}, DEFAULTS.adjustments, config.adjustments || {});
     config.iqamaMinutes = Object.assign({}, DEFAULTS.iqamaMinutes, config.iqamaMinutes || {});
+    // ترقية: الإغلاق صار فوريًا بعد انتهاء الأذان لكل المستخدمين،
+    // فنصفّر المهلة المحفوظة من الإصدارات السابقة مرة واحدة فقط.
+    if (num(config.closeDelayVersion, 0) < 2) {
+      config.closeDelaySeconds = 0;
+      config.closeDelayVersion = 2;
+    }
     if (!DATA.adhans.some((a) => a.id === config.adhanId)) config.adhanId = DEFAULTS.adhanId;
     if (!DATA.adhans.some((a) => a.id === config.fajrAdhanId)) config.fajrAdhanId = DEFAULTS.fajrAdhanId;
     if (!PT.METHODS[config.method]) config.method = DEFAULTS.method;
@@ -489,7 +496,9 @@
     // إغلاق مضمون من الطبقة الأصلية: نجدول «انتهاء الأذان + المهلة» فورًا،
     // فلا يتوقف الإغلاق على مؤقّتات الواجهة التي قد يقيّدها النظام أو يجمّدها.
     if (state.adhanLive && hasScreenGuard() && state.config.closeAfterAdhan !== false) {
-      const totalMs = Math.round((state.playingSeconds + Math.max(0, num(state.config.closeDelaySeconds, 20))) * 1000);
+      // هامش أمان ثانيتين فقط: لو تعطّلت الواجهة ولم يصل حدث الانتهاء
+      // لا يُقطع آخر الأذان، وفي الحالة الطبيعية تُغلق الواجهة فور «انتهى».
+      const totalMs = Math.round((state.playingSeconds + Math.max(0, num(state.config.closeDelaySeconds, 0)) + 2) * 1000);
       sleepState.closeScheduled = true;
       sleepState.closeAt = Date.now() + totalMs;
       screenCall('scheduleClose', { delayMs: totalMs, kill: true });
@@ -782,7 +791,7 @@
     const config = state.config || {};
     return {
       enabled: config.closeAfterAdhan !== false,
-      delayMs: Math.max(0, num(config.closeDelaySeconds, 20)) * 1000,
+      delayMs: Math.max(0, num(config.closeDelaySeconds, 0)) * 1000,
     };
   }
 
@@ -1334,7 +1343,7 @@
         adhanEnabled: !!config.adhanEnabled,
         iqamaEnabled: !!config.iqamaEnabled,
         closeAfterAdhan: config.closeAfterAdhan !== false,
-        closeDelaySeconds: Math.max(0, Math.min(600, num(config.closeDelaySeconds, 20))),
+        closeDelaySeconds: Math.max(0, Math.min(600, num(config.closeDelaySeconds, 0))),
         preMinutes: num(config.preMinutes, 0),
         horizonDays: BG_HORIZON_DAYS,
         city: config.cityName || '',
@@ -1696,7 +1705,7 @@
     if (els.sleepStill) els.sleepStill.checked = config.sleepStill !== false;
     if (els.sleepGrace) els.sleepGrace.value = String(Math.max(0, num(config.sleepGraceSeconds, 30)));
     if (els.closeToggle) els.closeToggle.checked = config.closeAfterAdhan !== false;
-    if (els.closeDelay) els.closeDelay.value = String(Math.max(0, num(config.closeDelaySeconds, 20)));
+    if (els.closeDelay) els.closeDelay.value = String(Math.max(0, num(config.closeDelaySeconds, 0)));
     if (els.preSelect) els.preSelect.value = String(config.preMinutes);
     if (els.clock24) els.clock24.checked = !!config.use24h;
     if (els.volumeRange) els.volumeRange.value = String(Math.round(config.adhanVolume * 100));
@@ -2153,7 +2162,7 @@
       toast(e.target.checked ? 'إغلاق التطبيق بعد الأذان مفعّل.' : 'إغلاق التطبيق بعد الأذان متوقف.');
     });
     els.closeDelay && els.closeDelay.addEventListener('change', (e) => {
-      state.config.closeDelaySeconds = Math.max(0, Math.min(600, num(e.target.value, 20)));
+      state.config.closeDelaySeconds = Math.max(0, Math.min(600, num(e.target.value, 0)));
       e.target.value = String(state.config.closeDelaySeconds);
       saveConfig(); cancelScheduledClose(); renderSleepLine();
     });

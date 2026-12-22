@@ -32,9 +32,9 @@ final class AdhanCloser {
         if (!settings.optBoolean("closeAfterAdhan", true)) return -1;
         int seconds;
         try {
-            seconds = settings.optInt("closeDelaySeconds", 20);
+            seconds = settings.optInt("closeDelaySeconds", 0);
         } catch (Exception error) {
-            seconds = 20;
+            seconds = 0;
         }
         long ms = Math.max(0, Math.min(600, seconds)) * 1000L;
         return (int) Math.min(ms, MAX_DELAY_MS);
