@@ -224,9 +224,13 @@
     config.iqamaMinutes = Object.assign({}, DEFAULTS.iqamaMinutes, config.iqamaMinutes || {});
     // ترقية: الإغلاق صار فوريًا بعد انتهاء الأذان لكل المستخدمين،
     // فنصفّر المهلة المحفوظة من الإصدارات السابقة مرة واحدة فقط.
-    if (num(config.closeDelayVersion, 0) < 2) {
+    // القاعدة: غياب العلامة يعني إعدادات قديمة (القيمة الافتراضية لا تُخفي هذا).
+    const savedConfig = saved && typeof saved === 'object' ? saved : null;
+    const delayMigrated = !!(savedConfig && Number(savedConfig.closeDelayVersion) >= 2);
+    if (!delayMigrated) {
       config.closeDelaySeconds = 0;
       config.closeDelayVersion = 2;
+      try { localStorage.setItem(KEY, JSON.stringify(config)); } catch { /* مساحة ممتلئة */ }
     }
     if (!DATA.adhans.some((a) => a.id === config.adhanId)) config.adhanId = DEFAULTS.adhanId;
     if (!DATA.adhans.some((a) => a.id === config.fajrAdhanId)) config.fajrAdhanId = DEFAULTS.fajrAdhanId;

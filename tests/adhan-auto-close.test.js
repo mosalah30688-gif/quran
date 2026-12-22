@@ -84,7 +84,9 @@ test('الإغلاق الافتراضي: فور انتهاء الأذان بلا
   assert.match(ui, /closeDelaySeconds: 0,/);
   assert.match(ui, /delayMs: Math\.max\(0, num\(config\.closeDelaySeconds, 0\)\) \* 1000,/);
   // ترقية لمرة واحدة: المهلة المحفوظة من إصدارات سابقة تصبح صفرًا
-  assert.match(ui, /if \(num\(config\.closeDelayVersion, 0\) < 2\) \{\s*\n\s*config\.closeDelaySeconds = 0;\s*\n\s*config\.closeDelayVersion = 2;/);
+  assert.match(ui, /const delayMigrated = !!\(savedConfig && Number\(savedConfig\.closeDelayVersion\) >= 2\);/);
+  assert.match(ui, /if \(!delayMigrated\) \{\s*\n\s*config\.closeDelaySeconds = 0;\s*\n\s*config\.closeDelayVersion = 2;/);
+  assert.match(ui, /try \{ localStorage\.setItem\(KEY, JSON\.stringify\(config\)\); \}/);
   // صفر مهلة يعني إغلاقًا فور تسجيل انتهاء الأذان
   const immediate = Sleep.decideClose(
     { closeEligible: true, adhanEndedAt: 1000, lastInteraction: 1000 }, 1000,
