@@ -1,10 +1,7 @@
 package com.quran.mushaf;
 
-import android.app.AlarmManager;
-import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
-import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Process;
@@ -12,17 +9,17 @@ import android.os.Process;
 import org.json.JSONObject;
 
 /**
- * إغلاق التطبيق بعد الأذان — منطق أصلي مستقل تمامًا عن الواجهة.
+ * إغلاق التطبيق بعد الأذان — منطق أصلي بسيط كبقية تطبيقات الأذان، بلا أي إذن خاص.
  *
- * الواجهة قد تتجمّد أو يُقيّد النظام مؤقتاتها، فلا يصح أن يتوقف الإغلاق عليها.
- * هنا: مؤقّت منبّه (AlarmManager) يُجدول عند انتهاء الأذان، وعند انطلاقه يُلغي كل
- * إشعارات التطبيق ويُنهي النشاط والعملية. وأي لمسة للمستخدم تُلغي الموعد.
+ * التطبيق نفسه هو الذي يُغلق نفسه: مؤقّت داخل العملية (Handler) يبدأ عند بداية
+ * الأذان، وعند انتهائه يمسح الإشعارات ويُنهي النشاط والعملية. لا يعتمد على مؤقّتات
+ * الواجهة، ولا يحتاج استثناء بطارية ولا إذن منبّهات، لأن الإغلاق يحدث والتطبيق حيّ.
  */
 final class AdhanCloser {
 
-    static final String ACTION_CLOSE = "com.quran.mushaf.action.ADHAN_CLOSE";
-    private static final int REQUEST_CODE = 7811;
     private static final long MAX_DELAY_MS = 10 * 60 * 1000L;
+    private static final Handler HANDLER = new Handler(Looper.getMainLooper());
+    private static Runnable pendingClose = null;
 
     private AdhanCloser() {}
 
@@ -44,53 +41,34 @@ final class AdhanCloser {
         schedule(context, delayMs(context));
     }
 
+    /** يجدول الإغلاق داخل العملية نفسها؛ صفر يعني الإغلاق فور انتهاء الأذان. */
     static void schedule(Context context, int delayMs) {
         if (delayMs < 0) return;
-        AlarmManager manager = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
-        if (manager == null) return;
-        long at = System.currentTimeMillis() + delayMs;
-        PendingIntent pending = pendingIntent(context);
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending);
-            } else {
-                manager.setExact(AlarmManager.RTC_WAKEUP, at, pending);
-            }
-        } catch (SecurityException error) {
-            // بلا إذن المنبّهات الدقيقة: نستخدم موعدًا عاديًا يكفي للإغلاق.
-            manager.set(AlarmManager.RTC_WAKEUP, at, pending);
+        final Context app = context.getApplicationContext() == null
+                ? context : context.getApplicationContext();
+        cancel();
+        pendingClose = () -> closeNow(app, "after-adhan");
+        HANDLER.postDelayed(pendingClose, Math.max(0L, Math.min(delayMs, MAX_DELAY_MS)));
+    }
+
+    /** أي لمسة أو إيقاف يدوي أو أذان جديد يلغي الموعد. */
+    static void cancel() {
+        if (pendingClose != null) {
+            HANDLER.removeCallbacks(pendingClose);
+            pendingClose = null;
         }
     }
 
-    static void cancel(Context context) {
-        AlarmManager manager = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
-        if (manager == null) return;
-        manager.cancel(pendingIntent(context));
-    }
-
-    private static PendingIntent pendingIntent(Context context) {
-        Intent intent = new Intent(context, AdhanCloseReceiver.class);
-        intent.setAction(ACTION_CLOSE);
-        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) flags |= PendingIntent.FLAG_IMMUTABLE;
-        return PendingIntent.getBroadcast(context, REQUEST_CODE, intent, flags);
-    }
-
     /**
-     * الإغلاق الفعلي: إزالة كل الإشعارات، إيقاف الخدمة، إنهاء النشاط وإزالة التطبيق
-     * من قائمة المهام، ثم إنهاء العملية. يُنادى من المستلم أو من الواجهة.
+     * الإغلاق الفعلي: إزالة كل الإشعارات، إيقاف الخدمة، إنهاء النشاط وإزالته من
+     * قائمة المهام، ثم إنهاء العملية — كل ذلك بلا أي إذن، كما تفعل تطبيقات الأذان.
      */
     static void closeNow(Context context, String reason) {
-        cancel(context);
+        cancel();
         try {
             androidx.core.app.NotificationManagerCompat.from(context).cancelAll();
         } catch (Exception ignored) {
             // بعض الأنظمة تمنع الإلغاء الجماعي أحيانًا
-        }
-        try {
-            context.stopService(new Intent(context, AdhanService.class));
-        } catch (Exception ignored) {
-            // الخدمة غير قائمة
         }
         try {
             android.app.NotificationManager manager =
@@ -98,6 +76,11 @@ final class AdhanCloser {
             if (manager != null) manager.cancelAll();
         } catch (Exception ignored) {
             // لا شيء
+        }
+        try {
+            context.stopService(new Intent(context, AdhanService.class));
+        } catch (Exception ignored) {
+            // الخدمة غير قائمة
         }
         MainActivity activity = MainActivity.current();
         if (activity != null) {
@@ -109,12 +92,12 @@ final class AdhanCloser {
                 }
             });
         }
-        new Handler(Looper.getMainLooper()).postDelayed(() -> {
+        HANDLER.postDelayed(() -> {
             try {
                 Process.killProcess(Process.myPid());
             } catch (Exception ignored) {
                 // النظام سيتولى إنهاء العملية الخاملة
             }
-        }, 700);
+        }, 500);
     }
 }

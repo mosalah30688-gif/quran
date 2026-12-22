@@ -17,14 +17,18 @@ const read = (file) => fs.readFileSync(path.join(ROOT, file), 'utf8');
 const JAVA = 'android/app/src/main/java/com/quran/mushaf';
 const Sleep = require('../prayer-ui.js');
 
-test('الإغلاق الأصلي: منبّه مجدول بمهلة الإعداد', () => {
+test('الإغلاق الأصلي: مؤقّت داخل العملية بمهلة الإعداد — بلا منبّهات ولا أذونات', () => {
   const closer = read(`${JAVA}/AdhanCloser.java`);
   assert.match(closer, /static void schedule\(Context context, int delayMs\)/);
-  assert.match(closer, /AlarmManager\.RTC_WAKEUP/);
+  assert.match(closer, /HANDLER\.postDelayed\(pendingClose/);
+  // لا اعتماد على AlarmManager ولا على مستلم بثّ خارجي
+  assert.doesNotMatch(closer, /AlarmManager/);
+  assert.doesNotMatch(closer, /PendingIntent/);
+  assert.match(closer, /static void cancel\(\)/);
+  assert.match(closer, /HANDLER\.removeCallbacks\(pendingClose\)/);
   assert.match(closer, /settings\.optBoolean\("closeAfterAdhan", true\)/);
   // الافتراضي صفر: إغلاق فور انتهاء الأذان
   assert.match(closer, /settings\.optInt\("closeDelaySeconds", 0\)/);
-  assert.match(closer, /static void cancel\(Context context\)/);
 });
 
 test('الإغلاق الأصلي: يلغي الإشعارات ويُنهي النشاط والعملية', () => {
@@ -36,15 +40,14 @@ test('الإغلاق الأصلي: يلغي الإشعارات ويُنهي ال
   assert.match(closer, /Process\.killProcess\(Process\.myPid\(\)\)/);
 });
 
-test('الإغلاق الأصلي: مستلم مسجَّل في البيان ومرجع للنشاط الحالي', () => {
+test('الإغلاق الأصلي: مرجع للنشاط الحالي، ولا مستلم بثّ ولا إذن منبّهات في البيان', () => {
   const manifest = read('android/app/src/main/AndroidManifest.xml');
-  assert.match(manifest, /android:name="\.AdhanCloseReceiver"/);
-  const receiver = read(`${JAVA}/AdhanCloseReceiver.java`);
-  assert.match(receiver, /AdhanCloser\.ACTION_CLOSE\.equals\(intent\.getAction\(\)\)/);
-  assert.match(receiver, /AdhanCloser\.closeNow\(context, "after-adhan"\)/);
+  assert.doesNotMatch(manifest, /AdhanCloseReceiver/);
+  assert.doesNotMatch(manifest, /SCHEDULE_EXACT_ALARM[^\n]*Adhan/);
   const activity = read(`${JAVA}/MainActivity.java`);
   assert.match(activity, /static MainActivity current\(\)/);
   assert.match(activity, /currentActivity = this;/);
+  assert.ok(!fs.existsSync(path.join(ROOT, `${JAVA}/AdhanCloseReceiver.java`)), 'مستلم البثّ لم يبق له دور');
 });
 
 test('الإغلاق الأصلي: انتهاء الأذان يجدول الإغلاق، وإيقاف المستخدم يلغيه', () => {

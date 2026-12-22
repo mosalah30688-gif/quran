@@ -68,9 +68,6 @@
             android:name=".AdhanReceiver"
             android:exported="false" />
         <receiver
-            android:name=".AdhanCloseReceiver"
-            android:exported="false" />
-        <receiver
             android:name=".AdhanBootReceiver"
             android:enabled="true"
             android:exported="false">
