@@ -85,13 +85,13 @@ public class MainActivity extends BridgeActivity {
     }
 
     @Override
-    protected void onResume() {
+    public void onResume() {
         super.onResume();
         currentActivity = this;
     }
 
     @Override
-    protected void onDestroy() {
+    public void onDestroy() {
         if (currentActivity == this) currentActivity = null;
         super.onDestroy();
     }
