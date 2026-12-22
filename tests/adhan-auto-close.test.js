@@ -1,0 +1,76 @@
+'use strict';
+
+/*
+ * الإغلاق بعد الأذان مضمون من الطبقة الأصلية:
+ * - منبّه إغلاق مجدول (AlarmManager) لا يعتمد على مؤقتات الواجهة.
+ * - إلغاء كل الإشعارات عند الإغلاق.
+ * - منطق الواجهة يجدول الإغلاق عند بدء أذان الصلاة ويلغيه عند إيقاف المستخدم.
+ */
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const ROOT = path.join(__dirname, '..');
+const read = (file) => fs.readFileSync(path.join(ROOT, file), 'utf8');
+const JAVA = 'android/app/src/main/java/com/quran/mushaf';
+
+test('الإغلاق الأصلي: منبّه مجدول بمهلة الإعداد', () => {
+  const closer = read(`${JAVA}/AdhanCloser.java`);
+  assert.match(closer, /static void schedule\(Context context, int delayMs\)/);
+  assert.match(closer, /AlarmManager\.RTC_WAKEUP/);
+  assert.match(closer, /settings\.optBoolean\("closeAfterAdhan", true\)/);
+  assert.match(closer, /settings\.optInt\("closeDelaySeconds", 20\)/);
+  assert.match(closer, /static void cancel\(Context context\)/);
+});
+
+test('الإغلاق الأصلي: يلغي الإشعارات ويُنهي النشاط والعملية', () => {
+  const closer = read(`${JAVA}/AdhanCloser.java`);
+  assert.match(closer, /NotificationManagerCompat\.from\(context\)\.cancelAll\(\)/);
+  assert.match(closer, /manager\.cancelAll\(\)/);
+  assert.match(closer, /stopService\(new Intent\(context, AdhanService\.class\)\)/);
+  assert.match(closer, /activity\.finishAndRemoveTask\(\)/);
+  assert.match(closer, /Process\.killProcess\(Process\.myPid\(\)\)/);
+});
+
+test('الإغلاق الأصلي: مستلم مسجَّل في البيان ومرجع للنشاط الحالي', () => {
+  const manifest = read('android/app/src/main/AndroidManifest.xml');
+  assert.match(manifest, /android:name="\.AdhanCloseReceiver"/);
+  const receiver = read(`${JAVA}/AdhanCloseReceiver.java`);
+  assert.match(receiver, /AdhanCloser\.ACTION_CLOSE\.equals\(intent\.getAction\(\)\)/);
+  assert.match(receiver, /AdhanCloser\.closeNow\(context, "after-adhan"\)/);
+  const activity = read(`${JAVA}/MainActivity.java`);
+  assert.match(activity, /static MainActivity current\(\)/);
+  assert.match(activity, /currentActivity = this;/);
+});
+
+test('الإغلاق الأصلي: انتهاء الأذان يجدول الإغلاق، وإيقاف المستخدم يلغيه', () => {
+  const service = read(`${JAVA}/AdhanService.java`);
+  const completion = service.slice(service.indexOf('public void onCompletion'), service.indexOf('public boolean onError'));
+  assert.match(completion, /stopEverything\(\);/);
+  assert.match(completion, /scheduleCloseAfterAdhan\(\);/);
+  const timeoutBlock = service.slice(service.indexOf('private final Runnable timeout'), service.indexOf('public void onCreate'));
+  assert.match(timeoutBlock, /scheduleCloseAfterAdhan\(\)/);
+  assert.match(service, /if \(ACTION_STOP\.equals\(action\)\) \{\s*\n\s*\/\/[^\n]*\n\s*AdhanCloser\.cancel\(this\);/);
+  assert.match(service, /AdhanCloser\.cancel\(this\);\s*\n\s*startForegroundSafely\(buildNotification\(title, "الأذان يعمل الآن"\)\);/);
+});
+
+test('الواجهة: جدولة إغلاق أصلية عند بدء أذان الصلاة + سياسة الإغلاق في إعدادات الخلفية', () => {
+  const ui = read('prayer-ui.js');
+  assert.match(ui, /closeAfterAdhan: config\.closeAfterAdhan !== false,/);
+  assert.match(ui, /closeDelaySeconds: Math\.max\(0, Math\.min\(600, num\(config\.closeDelaySeconds, 20\)\)\),/);
+  assert.match(ui, /if \(state\.adhanLive && hasScreenGuard\(\) && state\.config\.closeAfterAdhan !== false\) \{/);
+  assert.match(ui, /const totalMs = Math\.round\(\(state\.playingSeconds \+ Math\.max\(0, num\(state\.config\.closeDelaySeconds, 20\)\)\) \* 1000\);/);
+  assert.match(ui, /screenCall\('scheduleClose', \{ delayMs: totalMs, kill: true \}\);/);
+  // الإيقاف اليدوي يلغي الموعد الأصلي
+  assert.match(ui, /if \(hasScreenGuard\(\)\) screenCall\('cancelClose', \{\}\);/);
+});
+
+test('الواجهة: لا جدولة إغلاق لأذان المعاينة ولا حين يكون الإعداد متوقفًا', () => {
+  const ui = read('prayer-ui.js');
+  const block = ui.slice(ui.indexOf('if (state.adhanLive && hasScreenGuard()'), ui.indexOf('if (state.adhanLive && hasScreenGuard()') + 400);
+  assert.match(block, /state\.adhanLive/);
+  assert.match(block, /closeAfterAdhan !== false/);
+  assert.doesNotMatch(block, /adhanLive \|\|/);
+});

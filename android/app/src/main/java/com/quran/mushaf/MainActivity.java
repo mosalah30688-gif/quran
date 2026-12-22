@@ -8,6 +8,13 @@ import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
 
+    /** النشاط الحالي: يحتاجه مُغلق التطبيق بعد الأذان لينهي المهمة بنفسه. */
+    private static volatile MainActivity currentActivity = null;
+
+    static MainActivity current() {
+        return currentActivity;
+    }
+
     /** طلب فتح شاشة الأذان القادم من المنبّه في الخلفية. */
     private static volatile AdhanOpenRequest pendingAdhan = null;
 
@@ -44,6 +51,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(SirajSensorsPlugin.class);
         registerPlugin(SirajScreenGuardPlugin.class);
         super.onCreate(savedInstanceState);
+        currentActivity = this;
         SmartFeedbackStore.captureOpenIntent(this, getIntent());
         applyAdhanWindowFlags(getIntent());
     }
@@ -74,6 +82,18 @@ public class MainActivity extends BridgeActivity {
         setPendingAdhan(intent.getStringExtra("siraj_prayer"),
                 intent.getStringExtra("siraj_prayer_label"),
                 intent.getStringExtra("siraj_adhan_id"));
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        currentActivity = this;
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (currentActivity == this) currentActivity = null;
+        super.onDestroy();
     }
 
     @Override

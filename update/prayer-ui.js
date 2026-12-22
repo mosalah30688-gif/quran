@@ -486,6 +486,14 @@
     };
     await playSource();
     renderAdhanScreenProgress();
+    // إغلاق مضمون من الطبقة الأصلية: نجدول «انتهاء الأذان + المهلة» فورًا،
+    // فلا يتوقف الإغلاق على مؤقّتات الواجهة التي قد يقيّدها النظام أو يجمّدها.
+    if (state.adhanLive && hasScreenGuard() && state.config.closeAfterAdhan !== false) {
+      const totalMs = Math.round((state.playingSeconds + Math.max(0, num(state.config.closeDelaySeconds, 20))) * 1000);
+      sleepState.closeScheduled = true;
+      sleepState.closeAt = Date.now() + totalMs;
+      screenCall('scheduleClose', { delayMs: totalMs, kill: true });
+    }
     // ساعة إنقاذ: بثّ MP3 من الشبكة قد يبلّغ مدة لا نهائية فلا يصل حدث «انتهى»،
     // فتبقى شاشة الأذان معلّقة ولا يُغلق التطبيق. ننهي الأذان بالمدة المعروفة.
     state.adhanStartedAt = Date.now();
@@ -708,8 +716,10 @@
     if (state.adhanWatchdog) { clearTimeout(state.adhanWatchdog); state.adhanWatchdog = null; }
     if (state.stallTimer) { clearInterval(state.stallTimer); state.stallTimer = null; }
     state.playingId = null;
-    // إيقاف المستخدم إرادي: لا نغلق التطبيق بعده.
+    // إيقاف المستخدم إرادي: لا نغلق التطبيق بعده (نلغي الموعد الأصلي أيضًا).
     sleepState.closeEligible = false;
+    if (hasScreenGuard()) screenCall('cancelClose', {});
+    sleepState.closeScheduled = false;
     renderAdhanState();
     closeAdhanScreen();
     noteAdhanEnded('stopped');
@@ -1323,6 +1333,8 @@
       settings: {
         adhanEnabled: !!config.adhanEnabled,
         iqamaEnabled: !!config.iqamaEnabled,
+        closeAfterAdhan: config.closeAfterAdhan !== false,
+        closeDelaySeconds: Math.max(0, Math.min(600, num(config.closeDelaySeconds, 20))),
         preMinutes: num(config.preMinutes, 0),
         horizonDays: BG_HORIZON_DAYS,
         city: config.cityName || '',

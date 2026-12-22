@@ -47,7 +47,9 @@ public class AdhanService extends Service implements MediaPlayer.OnCompletionLis
     private final Runnable timeout = new Runnable() {
         @Override
         public void run() {
+            // انتهت المهلة القصوى للأذان: نعامله كانتهاء طبيعي فنُغلق بعد المهلة.
             stopEverything();
+            scheduleCloseAfterAdhan();
         }
     };
 
@@ -67,6 +69,8 @@ public class AdhanService extends Service implements MediaPlayer.OnCompletionLis
     public int onStartCommand(Intent intent, int flags, int startId) {
         String action = intent == null ? null : intent.getAction();
         if (ACTION_STOP.equals(action)) {
+            // إيقاف إرادي من المستخدم: لا نُغلق التطبيق بعده.
+            AdhanCloser.cancel(this);
             stopEverything();
             return START_NOT_STICKY;
         }
@@ -83,6 +87,8 @@ public class AdhanService extends Service implements MediaPlayer.OnCompletionLis
             handler.postDelayed(timeout, 90 * 1000L);
             return START_NOT_STICKY;
         }
+        // أذان جديد يلغي أي إغلاق كان مجدولًا من أذان سابق.
+        AdhanCloser.cancel(this);
         startForegroundSafely(buildNotification(title, "الأذان يعمل الآن"));
         play(label, adhanId, url, altUrls);
         return START_NOT_STICKY;
@@ -108,6 +114,15 @@ public class AdhanService extends Service implements MediaPlayer.OnCompletionLis
             }
         });
         session.setActive(true);
+    }
+
+    /** الأذان انتهى (أو انتهت مهلته): نُغلق التطبيق بعد مهلة الإعداد. */
+    private void scheduleCloseAfterAdhan() {
+        try {
+            AdhanCloser.schedule(this);
+        } catch (Exception error) {
+            // لا شيء: الإغلاق ليس أهم من الأذان نفسه
+        }
     }
 
     private void startForegroundSafely(Notification notification) {
@@ -249,6 +264,8 @@ public class AdhanService extends Service implements MediaPlayer.OnCompletionLis
     @Override
     public void onCompletion(MediaPlayer mp) {
         stopEverything();
+        // انتهى الأذان طبيعيًا: يبدأ عدّ الإغلاق من هنا في الطبقة الأصلية.
+        scheduleCloseAfterAdhan();
     }
 
     @Override
