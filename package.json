@@ -30,6 +30,13 @@
     "@capacitor/core": "^6.2.2"
   },
   "overrides": {
-    "tar": "8.0.5"
+    "tar": "8.0.5",
+    "plist": "6.0.1",
+    "semver": "7.8.6",
+    "glob": "11.1.0",
+    "minimatch": "11.0.21",
+    "rimraf": "6.1.6",
+    "cross-spawn": "8.0.0",
+    "native-run": "2.1.0"
   }
 }
